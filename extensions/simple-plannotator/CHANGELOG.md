@@ -1,5 +1,13 @@
 # @shelken/simple-plannotator
 
+## 0.1.12
+
+### Patch Changes
+
+- [#135](https://github.com/shelken/pi-extensions/pull/135) [`f03d396`](https://github.com/shelken/pi-extensions/commit/f03d396d866d8bf1dbee68b0f8659a299d554b96) Thanks [@renovate](https://github.com/apps/renovate)! - fix(deps): update dependency @plannotator/pi-extension to ^0.29.1
+
+- [#137](https://github.com/shelken/pi-extensions/pull/137) [`ae8f247`](https://github.com/shelken/pi-extensions/commit/ae8f2475944e2103d8e51ab8eca7f1aa153a71c5) Thanks [@renovate](https://github.com/apps/renovate)! - fix(deps): update dependency @plannotator/pi-extension to ^0.29.5
+
 ## 0.1.11
 
 ### Patch Changes
