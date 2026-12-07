@@ -29,7 +29,7 @@
     ]
   },
   "dependencies": {
-    "@plannotator/pi-extension": "^0.29.5"
+    "@plannotator/pi-extension": "^0.29.17"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
