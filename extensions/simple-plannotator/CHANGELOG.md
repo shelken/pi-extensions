@@ -1,5 +1,11 @@
 # @shelken/simple-plannotator
 
+## 0.1.13
+
+### Patch Changes
+
+- [`3097052`](https://github.com/shelken/pi-extensions/commit/309705223e128d1e7aeedcc7e68dec3921c181a6) Thanks [@shelken](https://github.com/shelken)! - 修复 Plannotator 0.29.24 起 `/pnl` 读取最后一条回复时因未等待异步结果而报错的问题。
+
 ## 0.1.12
 
 ### Patch Changes
