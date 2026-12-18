@@ -29,7 +29,7 @@ declare module "@plannotator/pi-extension/plannotator-browser" {
 
   export function getLastAssistantMessageText(
     ctx: ExtensionContext,
-  ): string | null;
+  ): Promise<string | null>;
 
   export function getStartupErrorMessage(err: any): string;
 

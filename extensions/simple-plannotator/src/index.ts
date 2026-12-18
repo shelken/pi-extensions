@@ -199,13 +199,13 @@ export default function pn(pi: ExtensionAPI): void {
         return;
       }
 
-      const lastText = getLastAssistantMessageText(ctx);
-      if (!lastText) {
-        ctx.ui.notify("No assistant message found in session.", "error");
-        return;
-      }
-
       try {
+        const lastText = await getLastAssistantMessageText(ctx);
+        if (!lastText) {
+          ctx.ui.notify("No assistant message found in session.", "error");
+          return;
+        }
+
         ctx.ui.notify("Opening annotation UI for last message...", "info");
         const session = await startLastMessageAnnotationSession(ctx, lastText);
 
