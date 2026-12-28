@@ -139,6 +139,26 @@ git log -1 --format=%B
 		});
 	});
 
+	it("flattens line breaks in trailer values so they cannot inject extra lines", () => {
+		withGitRepo((repo) => {
+			const output = repo.run(
+				`git commit --allow-empty -q -m 'newline subject'
+git log -1 --format=%B`,
+				"Model\nInjected: yes",
+				{
+					generatorName: "pi\nInjected: yes",
+					coAuthorEmail: "bot@example.com\r\nInjected: yes",
+				},
+			);
+
+			expect(output).toContain("Co-Authored-By: Model Injected: yes <bot@example.com Injected: yes>");
+			expect(output).toContain(`Generated-By: pi Injected: yes ${PI_VERSION}`);
+			expect(output.match(/^Co-Authored-By: /gm)).toHaveLength(1);
+			expect(output.match(/^Generated-By: /gm)).toHaveLength(1);
+			expect(output.match(/^Injected: yes$/gm)).toBeNull();
+		});
+	});
+
 	it("preserves literal special characters in quoted heredoc commit messages", () => {
 		withGitRepo((repo) => {
 			const message = [

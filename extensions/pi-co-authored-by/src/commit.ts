@@ -5,6 +5,10 @@ import { join, resolve } from "node:path";
 export const CO_AUTHOR_NAME = "Co-Authored-By";
 export const GENERATED_BY_NAME = "Generated-By";
 
+export function sanitizeTrailerValue(value: string): string {
+	return value.replace(/\r\n|\r|\n/g, " ");
+}
+
 /**
  * githooks(5) 的全部 hook 名。
  * 不含 push-to-checkout 与 proc-receive：这两个 hook 一旦存在就会改变接收端行为。
@@ -71,10 +75,10 @@ export function wrapBashWithCommitHook(
 		coAuthorEmail?: string;
 	},
 ): string {
-	const generatorName = options?.generatorName || "pi";
-	const email = options?.coAuthorEmail || "noreply@pi.dev";
-	const coAuthor = `${CO_AUTHOR_NAME}: ${modelName} <${email}>`;
-	const generatedBy = `${GENERATED_BY_NAME}: ${generatorName} ${piVersion}`;
+	const generatorName = sanitizeTrailerValue(options?.generatorName || "pi");
+	const email = sanitizeTrailerValue(options?.coAuthorEmail || "noreply@pi.dev");
+	const coAuthor = `${CO_AUTHOR_NAME}: ${sanitizeTrailerValue(modelName)} <${email}>`;
+	const generatedBy = `${GENERATED_BY_NAME}: ${generatorName} ${sanitizeTrailerValue(piVersion)}`;
 	const runPath = join(hooksDir, "run");
 
 	return [

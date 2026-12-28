@@ -7,6 +7,7 @@ import {
 	GENERATED_BY_NAME,
 	createCommitHookDirectory,
 	removeCommitHookDirectory,
+	sanitizeTrailerValue,
 	wrapBashWithCommitHook,
 } from "./commit.ts";
 import { resolveCoAuthorEmail, resolveGeneratorName } from "./config.ts";
@@ -59,9 +60,9 @@ export default function (pi: ExtensionAPI) {
 			const temp = join(dir, ".tmp");
 			const callId = event.toolCallId;
 			const cell = callId && !/[/\0]/.test(callId) ? join(dir, `eval-${callId}`) : undefined;
-			const author = `${CO_AUTHOR_NAME}: ${modelName} <${coAuthorEmail}>`;
-			const generator = `${GENERATED_BY_NAME}: ${generatorName} ${VERSION}`;
-			const metadata = `${author.replace(/[\r\n]/g, " ")}\n${generator.replace(/[\r\n]/g, " ")}\n`;
+			const author = sanitizeTrailerValue(`${CO_AUTHOR_NAME}: ${modelName} <${coAuthorEmail}>`);
+			const generator = sanitizeTrailerValue(`${GENERATED_BY_NAME}: ${generatorName} ${VERSION}`);
+			const metadata = `${author}\n${generator}\n`;
 			try {
 				if (sessionDir !== dir) {
 					if (sessionDir) discardMetadata(sessionDir);
