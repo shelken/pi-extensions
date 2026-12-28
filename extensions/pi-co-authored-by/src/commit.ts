@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export const CO_AUTHOR_NAME = "Co-Authored-By";
 export const GENERATED_BY_NAME = "Generated-By";
@@ -40,7 +40,7 @@ const GIT_HOOK_NAMES = [
 
 /** Create a session-scoped Git hooks directory for commit trailer injection. */
 export function createCommitHookDirectory(): string {
-	const hooksDir = mkdtempSync(join(tmpdir(), "pi-co-authored-by-hooks-"));
+	const hooksDir = resolve(mkdtempSync(join(tmpdir(), "pi-co-authored-by-hooks-")));
 	writeFileSync(join(hooksDir, "run"), buildRunnerScript(), { mode: 0o755 });
 	const dispatcher = buildDispatcherScript();
 	// 每个 hook 名都放一份同名转发器：git 读到的任何 hook 都会转发回用户原 hook，
