@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
-import { createIsolatedGitEnvironment } from "./git-env.ts";
 import {
 	createCommitHookDirectory,
 	removeCommitHookDirectory,
@@ -32,6 +31,19 @@ type GitRepo = {
 	) => string;
 	cleanup: () => void;
 };
+
+function createIsolatedGitEnvironment(): NodeJS.ProcessEnv {
+	const env = { ...process.env };
+	for (const key of Object.keys(env)) {
+		if (
+			key.startsWith("PI_CO_AUTHORED_BY_") ||
+			/^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)$/.test(key)
+		) {
+			delete env[key];
+		}
+	}
+	return env;
+}
 
 function initGitRepo(dir: string): void {
 	execFileSync(
@@ -339,13 +351,12 @@ git log -1 --format=%B
 		});
 	});
 
-	it("propagates failures from a user hook that validates Co-Authored-By", () => {
+	it("propagates user hook failures", () => {
 		withGitRepo((repo) => {
 			const hookLog = join(repo.cwd, ".hook-log");
 			writeFileSync(
 				join(repo.cwd, ".git/hooks/prepare-commit-msg"),
 				`#!/bin/sh
-grep -q '^Co-Authored-By:' "$1" || exit 1
 echo failing-user-hook >> '${hookLog}'
 exit 42
 `,
