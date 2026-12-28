@@ -8,7 +8,7 @@
 |---|---|---|
 | `pi-add-dir` | `@shelken/pi-add-dir` | 向当前会话添加外部目录，并加载其上下文文件和 skills。 |
 | `pi-auto-model-prompts` | `@shelken/pi-auto-model-prompts` | 按模型加载额外 system prompt。 |
-| `pi-co-authored-by` | `@shelken/pi-co-authored-by` | agent 执行 `git commit` 时追加 Co-Authored-By / Generated-By trailer。 |
+| `pi-co-authored-by`（已停止维护） | `@shelken/pi-co-authored-by` | 已改用 Git 2.54+ 原生 config-based hook 方案。原用于在 agent 执行 `git commit` 时追加 Co-Authored-By / Generated-By trailer。 |
 | `pi-command-history` | `@shelken/pi-command-history` | 按工作目录持久化输入历史，支持快捷键回填。 |
 | `pi-status-bar` | `@shelken/pi-status-bar` | 编辑器上方一行状态条（模型、思考、目录、上下文、分支、缓存、费用），下方显示上一条提示；不替换编辑器。 |
 | `pi-dynamic-models` | `@shelken/pi-dynamic-models` | 自动发现 provider 远端模型，并用 models.dev registry 补全模型参数。 |

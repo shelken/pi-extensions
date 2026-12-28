@@ -1,5 +1,10 @@
 # pi-co-authored-by
 
+> [!WARNING]
+> **已停止维护**：本插件已停止维护，不再继续适配 OMP、Pi 等不同 harness 的扩展 API。
+>
+> 在 Git >= 2.54 环境下，建议改用 Git 原生 config-based hooks（`[hook "..."]`）直接读取各 agent 原生环境变量与会话文件，不修改 `core.hooksPath`，也无需额外插件或启动器。
+
 agent 通过 bash、Pi codemode 的 `tools.bash()` 或 OMP eval 提交时，自动追加两条 trailer。OMP eval 需要使用下方的启动入口
 
 ```text
