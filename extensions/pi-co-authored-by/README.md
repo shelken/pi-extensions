@@ -22,7 +22,8 @@ Generated-By: pi <version>
 ## 已知限制
 
 - bash 包装命令的子进程都会继承配置。同一条命令中在其他仓库提交也会带上 trailer
-- OMP 启动入口让整个进程树继承临时 `core.hooksPath`。eval 署名依赖 OMP 传入的 `PI_SESSION_ID` 和 `PI_TOOL_CALL_ID`。同一会话使用最近一次 eval 的模型，较早的后台 `sh()` 在下一次 eval 开始后提交会漏写署名
+- OMP 启动入口让整个进程树继承临时 `core.hooksPath`。`git config --get core.hooksPath` 和读取 Git 配置的工具会看到临时目录，`pre-commit install` 可能拒绝安装。请在 OMP 外的终端中安装 hook 或查看原配置，也可以退出后直接运行 `omp`
+- `sh()` 按会话和 eval 调用 ID 署名。原生 `commit()` 使用独立的调用 ID，只能使用该会话最近一次 eval 的模型和邮箱。写入署名信息失败时，eval 继续执行，提交可能缺少署名
 - OMP 正常退出时删除临时目录。强制终止启动器可能留下临时目录
 - 命令里自带 `-c core.hooksPath=<dir>` 时，按 Git 配置优先级会覆盖本插件的设置：此时只运行该目录的用户 hook，不写 trailer
 - `GIT_CONFIG_COUNT` 不是规范值（前导空格、位数过多、非数字等）时不做任何注入，交给 git 自己处理，此时不写 trailer
@@ -44,12 +45,17 @@ pi install npm:@shelken/pi-co-authored-by
 omp install @shelken/pi-co-authored-by
 ```
 
-普通 bash 提交可直接启动 `omp`。要启用 eval 署名，请用 Bun 运行包内的 `src/omp.ts`，后面照常传 `omp` 参数。用 `omp plugin list --json` 查看包的 `path`，装有 `jq` 时可以直接运行
+普通 bash 提交可直接启动 `omp`。要启用 eval 署名，请先在可信目录中用 `omp plugin list --json` 查找包的 `path`。装有 `jq` 时可以这样获取路径
 
 ```bash
 pkg=$(omp plugin list --json | jq -r '.npm[] | select(.name == "@shelken/pi-co-authored-by") | .path')
-bun "$pkg/src/omp.ts" --version
-bun "$pkg/src/omp.ts"
+```
+
+切到项目目录后运行以下命令。保留两个 Bun 参数，避免加载项目的 `.env` 和 `bunfig.toml` 预加载脚本。启动器从临时目录启动 OMP，用 `--cwd` 指定当前项目
+
+```bash
+bun --no-env-file --config=/dev/null "$pkg/src/omp.ts" --version
+bun --no-env-file --config=/dev/null "$pkg/src/omp.ts"
 ```
 
 OMP 的原生提交和内嵌 shell 在启动时继承 Git 配置。扩展加载后再改 Bun 的 `process.env` 对它们无效，因此仅重载扩展无法启用 eval 署名。要停用，退出后直接运行 `omp`

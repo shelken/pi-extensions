@@ -128,15 +128,16 @@ if [ "$name" = "prepare-commit-msg" ] && [ -z "\${PI_CO_AUTHORED_BY_CO_AUTHOR:-}
     ''|*[!a-zA-Z0-9_.-]*) ;;
     *)
       session="\${0%/*}/session-$PI_SESSION_ID"
-      if [ -f "$session" ]; then
+      case "\${PI_TOOL_CALL_ID:-}" in
+        ''|*/*) metadata='' ;;
+        prelude-commit-*) metadata="$session/native" ;;
+        *) metadata="$session/eval-$PI_TOOL_CALL_ID" ;;
+      esac
+      if [ -f "$metadata" ]; then
         {
-          IFS= read -r cell
-          case "\${PI_TOOL_CALL_ID:-}" in
-            "$cell"|prelude-commit-*)
-              IFS= read -r PI_CO_AUTHORED_BY_CO_AUTHOR
-              IFS= read -r PI_CO_AUTHORED_BY_GENERATED_BY ;;
-          esac
-        } < "$session"
+          IFS= read -r PI_CO_AUTHORED_BY_CO_AUTHOR
+          IFS= read -r PI_CO_AUTHORED_BY_GENERATED_BY
+        } < "$metadata"
       fi ;;
   esac
 fi
@@ -181,10 +182,9 @@ if [ -f "$orig" ] && grep -q 'PI_CO_AUTHORED_BY_DISPATCHER' "$orig" 2>/dev/null;
   exit 0
 fi
 
-# 跳过会注入 Co-Authored-By 的既有 prepare-commit-msg(如 dsh 等其它注入器的残留 hook)，
-# 避免同一提交被多个注入器写入重复 trailer
+# 只跳过 dsh 的重复注入器，用户校验 hook 也可能提及 Co-Authored-By。
 if [ "$name" = "prepare-commit-msg" ] && [ -n "\${PI_CO_AUTHORED_BY_CO_AUTHOR:-}" ] &&
-  [ -x "$orig" ] && grep -q 'Co-Authored-By' "$orig" 2>/dev/null; then
+  [ -x "$orig" ] && grep -q '^#[[:space:]]*DSH_CO_AUTHORED_BY_HOOK[[:space:]]*$' "$orig" 2>/dev/null; then
   cat >/dev/null
   exit 0
 fi
