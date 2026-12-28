@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export const CO_AUTHOR_NAME = "Co-Authored-By";
 export const GENERATED_BY_NAME = "Generated-By";
@@ -40,7 +40,7 @@ const GIT_HOOK_NAMES = [
 
 /** Create a session-scoped Git hooks directory for commit trailer injection. */
 export function createCommitHookDirectory(): string {
-	const hooksDir = mkdtempSync(join(tmpdir(), "pi-co-authored-by-hooks-"));
+	const hooksDir = resolve(mkdtempSync(join(tmpdir(), "pi-co-authored-by-hooks-")));
 	writeFileSync(join(hooksDir, "run"), buildRunnerScript(), { mode: 0o755 });
 	const dispatcher = buildDispatcherScript();
 	// 每个 hook 名都放一份同名转发器：git 读到的任何 hook 都会转发回用户原 hook，
@@ -122,6 +122,26 @@ function buildDispatcherScript(): string {
 # PI_CO_AUTHORED_BY_DISPATCHER
 name="\${0##*/}"
 
+# bash runner 的显式署名优先。eval 的模型和邮箱只作为数据读取。
+if [ "$name" = "prepare-commit-msg" ] && [ -z "\${PI_CO_AUTHORED_BY_CO_AUTHOR:-}" ]; then
+  case "\${PI_SESSION_ID:-}" in
+    ''|*[!a-zA-Z0-9_.-]*) ;;
+    *)
+      session="\${0%/*}/session-$PI_SESSION_ID"
+      case "\${PI_TOOL_CALL_ID:-}" in
+        ''|*/*) metadata='' ;;
+        prelude-commit-*) metadata="$session/native" ;;
+        *) metadata="$session/eval-$PI_TOOL_CALL_ID" ;;
+      esac
+      if [ -f "$metadata" ]; then
+        {
+          IFS= read -r PI_CO_AUTHORED_BY_CO_AUTHOR
+          IFS= read -r PI_CO_AUTHORED_BY_GENERATED_BY
+        } < "$metadata"
+      fi ;;
+  esac
+fi
+
 # 只有 prepare-commit-msg 负责写 trailer
 if [ "$name" = "prepare-commit-msg" ] &&
   [ -n "\${PI_CO_AUTHORED_BY_CO_AUTHOR:-}" ] &&
@@ -162,9 +182,9 @@ if [ -f "$orig" ] && grep -q 'PI_CO_AUTHORED_BY_DISPATCHER' "$orig" 2>/dev/null;
   exit 0
 fi
 
-# 跳过会注入 Co-Authored-By 的既有 prepare-commit-msg(如 dsh 等其它注入器的残留 hook)，
-# 避免同一提交被多个注入器写入重复 trailer
-if [ "$name" = "prepare-commit-msg" ] && [ -x "$orig" ] && grep -q 'Co-Authored-By' "$orig" 2>/dev/null; then
+# 只跳过 dsh 的重复注入器，用户校验 hook 也可能提及 Co-Authored-By。
+if [ "$name" = "prepare-commit-msg" ] && [ -n "\${PI_CO_AUTHORED_BY_CO_AUTHOR:-}" ] &&
+  [ -x "$orig" ] && grep -q '^#[[:space:]]*DSH_CO_AUTHORED_BY_HOOK[[:space:]]*$' "$orig" 2>/dev/null; then
   cat >/dev/null
   exit 0
 fi
