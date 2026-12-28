@@ -122,6 +122,25 @@ function buildDispatcherScript(): string {
 # PI_CO_AUTHORED_BY_DISPATCHER
 name="\${0##*/}"
 
+# bash runner 的显式署名优先。eval 的模型和邮箱只作为数据读取。
+if [ "$name" = "prepare-commit-msg" ] && [ -z "\${PI_CO_AUTHORED_BY_CO_AUTHOR:-}" ]; then
+  case "\${PI_SESSION_ID:-}" in
+    ''|*[!a-zA-Z0-9_.-]*) ;;
+    *)
+      session="\${0%/*}/session-$PI_SESSION_ID"
+      if [ -f "$session" ]; then
+        {
+          IFS= read -r cell
+          case "\${PI_TOOL_CALL_ID:-}" in
+            "$cell"|prelude-commit-*)
+              IFS= read -r PI_CO_AUTHORED_BY_CO_AUTHOR
+              IFS= read -r PI_CO_AUTHORED_BY_GENERATED_BY ;;
+          esac
+        } < "$session"
+      fi ;;
+  esac
+fi
+
 # 只有 prepare-commit-msg 负责写 trailer
 if [ "$name" = "prepare-commit-msg" ] &&
   [ -n "\${PI_CO_AUTHORED_BY_CO_AUTHOR:-}" ] &&
@@ -164,7 +183,8 @@ fi
 
 # 跳过会注入 Co-Authored-By 的既有 prepare-commit-msg(如 dsh 等其它注入器的残留 hook)，
 # 避免同一提交被多个注入器写入重复 trailer
-if [ "$name" = "prepare-commit-msg" ] && [ -x "$orig" ] && grep -q 'Co-Authored-By' "$orig" 2>/dev/null; then
+if [ "$name" = "prepare-commit-msg" ] && [ -n "\${PI_CO_AUTHORED_BY_CO_AUTHOR:-}" ] &&
+  [ -x "$orig" ] && grep -q 'Co-Authored-By' "$orig" 2>/dev/null; then
   cat >/dev/null
   exit 0
 fi
