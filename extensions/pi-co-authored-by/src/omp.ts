@@ -6,7 +6,10 @@ import { createCommitHookDirectory, removeCommitHookDirectory } from "./commit.t
 // Bun 的 process.env 修改不会同步到 OMP 的原生 Git 和 shell，必须在启动前注入。
 const hooksDir = createCommitHookDirectory();
 try {
-	const child = spawn(join(hooksDir, "run"), ['exec omp "${@:2}"', ...process.argv.slice(2)], {
+	// npm 安装的 omp 可能再次启动 Bun，避免它从项目目录加载 bunfig 和 .env。
+	const args = ['exec omp --cwd "$2" "${@:3}"', process.cwd(), ...process.argv.slice(2)];
+	const child = spawn(join(hooksDir, "run"), args, {
+		cwd: hooksDir,
 		stdio: "inherit",
 		env: { ...process.env, PI_CO_AUTHORED_BY_HOOKS: hooksDir },
 	});
