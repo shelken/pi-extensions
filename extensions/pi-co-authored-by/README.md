@@ -22,7 +22,7 @@ Generated-By: pi <version>
 ## 已知限制
 
 - bash 包装命令的子进程都会继承配置。同一条命令中在其他仓库提交也会带上 trailer
-- OMP 启动入口让整个进程树继承临时 `core.hooksPath`。`git config --get core.hooksPath` 和读取 Git 配置的工具会看到临时目录，`pre-commit install` 可能拒绝安装。请在 OMP 外的终端中安装 hook 或查看原配置，也可以退出后直接运行 `omp`
+- OMP 和子进程通过 `GIT_CONFIG_*` 环境变量继承临时 `core.hooksPath`。`git config --get core.hooksPath` 和读取 Git 配置的工具会看到临时目录，`pre-commit install` 可能拒绝安装。请在 OMP 外的终端中安装 hook 或查看原配置，也可以退出后直接运行 `omp`
 - `sh()` 按会话和 eval 调用 ID 署名。原生 `commit()` 使用独立的调用 ID，只能使用该会话最近一次 eval 的模型和邮箱。写入署名信息失败时，eval 继续执行，提交可能缺少署名
 - OMP 正常退出时删除临时目录。强制终止启动器可能留下临时目录
 - 命令里自带 `-c core.hooksPath=<dir>` 时，按 Git 配置优先级会覆盖本插件的设置：此时只运行该目录的用户 hook，不写 trailer
@@ -51,12 +51,14 @@ omp install @shelken/pi-co-authored-by
 pkg=$(omp plugin list --json | jq -r '.npm[] | select(.name == "@shelken/pi-co-authored-by") | .path')
 ```
 
-切到项目目录后运行以下命令。保留两个 Bun 参数，避免加载项目的 `.env` 和 `bunfig.toml` 预加载脚本。启动器从临时目录启动 OMP，用 `--cwd` 指定当前项目
+切到项目目录后运行以下命令。启动器保留当前工作目录，原样传递所有参数。子命令和 `--cwd` 的用法与直接运行 `omp` 相同
 
 ```bash
 bun --no-env-file --config=/dev/null "$pkg/src/omp.ts" --version
 bun --no-env-file --config=/dev/null "$pkg/src/omp.ts"
 ```
+
+请保留两个 Bun 参数，防止 Bun 在执行启动器代码前加载项目的 `.env` 和 `bunfig.toml` 预加载脚本。这两个参数只对启动器生效。OMP 仍按自身的启动规则加载项目配置
 
 OMP 的原生提交和内嵌 shell 在启动时继承 Git 配置。扩展加载后再改 Bun 的 `process.env` 对它们无效，因此仅重载扩展无法启用 eval 署名。要停用，退出后直接运行 `omp`
 

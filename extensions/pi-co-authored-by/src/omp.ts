@@ -1,17 +1,22 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { join } from "node:path";
 import { createCommitHookDirectory, removeCommitHookDirectory } from "./commit.ts";
 
 // Bun 的 process.env 修改不会同步到 OMP 的原生 Git 和 shell，必须在启动前注入。
 const hooksDir = createCommitHookDirectory();
 try {
-	// npm 安装的 omp 可能再次启动 Bun，避免它从项目目录加载 bunfig 和 .env。
-	const args = ['exec omp --cwd "$2" "${@:3}"', process.cwd(), ...process.argv.slice(2)];
-	const child = spawn(join(hooksDir, "run"), args, {
-		cwd: hooksDir,
+	const childEnv: NodeJS.ProcessEnv = { ...process.env, PI_CO_AUTHORED_BY_HOOKS: hooksDir };
+	const count = process.env.GIT_CONFIG_COUNT || "0";
+	if (/^\+?[0-9]{1,9}$/.test(count)) {
+		const n = Number(count);
+		childEnv.GIT_CONFIG_COUNT = String(n + 1);
+		childEnv[`GIT_CONFIG_KEY_${n}`] = "core.hooksPath";
+		childEnv[`GIT_CONFIG_VALUE_${n}`] = hooksDir;
+	}
+	const child = spawn("omp", process.argv.slice(2), {
+		cwd: process.cwd(),
 		stdio: "inherit",
-		env: { ...process.env, PI_CO_AUTHORED_BY_HOOKS: hooksDir },
+		env: childEnv,
 	});
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 		process.on(signal, () => child.kill(signal));
