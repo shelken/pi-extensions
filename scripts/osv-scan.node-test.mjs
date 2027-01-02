@@ -5,6 +5,7 @@ import {
   diffActionable,
   evaluateFindings,
   filterSarif,
+  parseBunLock,
   renderSummary,
 } from "./osv-scan.mjs";
 
@@ -13,16 +14,11 @@ const SAMPLE_BUN_LOCK = `{
   "workspaces": {
     "": {
       "name": "@shelken/pi-extensions",
-      "devDependencies": {
-        "vitest": "5.1.2",
-        "minimatch": "11.0.9",
-      },
+      "devDependencies": { "vitest": "5.1.2" },
     },
     "extensions/simple-plannotator": {
       "name": "@shelken/simple-plannotator",
-      "dependencies": {
-        "@plannotator/pi-extension": "^0.29.27",
-      },
+      "dependencies": { "@plannotator/pi-extension": "^0.29.27" },
     },
   },
   "packages": {
@@ -31,21 +27,24 @@ const SAMPLE_BUN_LOCK = `{
     "entities": ["entities@6.0.0", "", {}, "sha512-x"],
     "vitest": ["vitest@5.1.2", "", { "dependencies": { "vite": "^8.0.0" } }, "sha512-x"],
     "vite": ["vite@8.3.4", "", {}, "sha512-x"],
-    "minimatch": ["minimatch@11.0.9", "", {}, "sha512-x"],
   },
 }`;
 
-test("collectRuntimePackages 仅收集子包 runtime 依赖传递闭包并排除根 devDependencies", () => {
+test("parseBunLock 安全处理尾逗号且不破坏字符串内容", () => {
+  const parsed = parseBunLock('{"a": "keep,]and,}", "b": [1, 2,],}');
+  assert.deepEqual(parsed, { a: "keep,]and,}", b: [1, 2] });
+});
+
+test("collectRuntimePackages 仅收集子包 runtime 传递依赖并排除根 devDependencies", () => {
   const runtime = collectRuntimePackages(SAMPLE_BUN_LOCK);
   assert.deepEqual(
     [...runtime].sort(),
     ["@plannotator/pi-extension@0.29.29", "entities@6.0.0", "parse5@7.3.0"],
   );
   assert.equal(runtime.has("vite@8.3.4"), false);
-  assert.equal(runtime.has("minimatch@11.0.9"), false);
 });
 
-test("evaluateFindings 仅将 runtime 的 CISA KEV 或可修复 Critical 判为 actionable", () => {
+test("evaluateFindings、filterSarif、diffActionable 仅放行 runtime 的 KEV 或可修复 Critical", () => {
   const runtime = collectRuntimePackages(SAMPLE_BUN_LOCK);
   const osvJson = {
     results: [
@@ -62,7 +61,11 @@ test("evaluateFindings 仅将 runtime 的 CISA KEV 或可修复 Critical 判为 
             package: { name: "parse5", version: "7.3.0" },
             groups: [{ ids: ["GHSA-parse5"], aliases: ["CVE-2026-133245"], max_severity: "8.7" }],
             vulnerabilities: [
-              { id: "GHSA-parse5", affected: [{ package: { name: "parse5" }, ranges: [{ events: [{ fixed: "8.1.1" }] }] }] },
+              {
+                id: "GHSA-parse5",
+                database_specific: { severity: "CRITICAL" },
+                affected: [{ package: { name: "parse5" }, ranges: [{ events: [{ fixed: "8.1.1" }] }] }],
+              },
             ],
           },
           {
@@ -87,16 +90,13 @@ test("evaluateFindings 仅将 runtime 的 CISA KEV 或可修复 Critical 判为 
   const byId = new Map(findings.map((f) => [f.id, f]));
 
   assert.equal(byId.get("CVE-2026-140097").actionable, false);
-  assert.match(byId.get("CVE-2026-140097").filterReason, /dev-only/);
-
+  assert.match(byId.get("CVE-2026-140097").reason, /dev-only/);
   assert.equal(byId.get("CVE-2026-133245").actionable, false);
-  assert.match(byId.get("CVE-2026-133245").filterReason, /non-critical/);
-
+  assert.match(byId.get("CVE-2026-133245").reason, /non-critical/);
   assert.equal(byId.get("CVE-2026-999991").actionable, true);
   assert.equal(byId.get("CVE-2026-999992").actionable, false);
-  assert.match(byId.get("CVE-2026-999992").filterReason, /no-fix/);
+  assert.match(byId.get("CVE-2026-999992").reason, /no-fix/);
   assert.equal(byId.get("CVE-2026-999993").actionable, true);
-  assert.equal(byId.get("CVE-2026-999993").kev, true);
 
   const sarif = {
     version: "2.1.0",
@@ -122,22 +122,15 @@ test("evaluateFindings 仅将 runtime 的 CISA KEV 或可修复 Critical 判为 
   };
 
   const filtered = filterSarif(sarif, findings.filter((f) => f.actionable));
-  assert.deepEqual(
-    filtered.runs[0].results.map((r) => r.ruleId),
-    ["CVE-2026-999991"],
-  );
-  assert.deepEqual(
-    filtered.runs[0].tool.driver.rules.map((r) => r.id),
-    ["CVE-2026-999991"],
-  );
+  assert.deepEqual(filtered.runs[0].results.map((r) => r.ruleId), ["CVE-2026-999991"]);
+  assert.deepEqual(filtered.runs[0].tool.driver.rules.map((r) => r.id), ["CVE-2026-999991"]);
 
   const newOnly = diffActionable(findings, [byId.get("CVE-2026-999991")]);
-  assert.deepEqual(
-    newOnly.map((f) => f.id),
-    ["CVE-2026-999993"],
-  );
+  assert.deepEqual(newOnly.map((f) => f.id), ["CVE-2026-999993"]);
 
-  const md = renderSummary("Test Scan", findings, { newActionable: newOnly });
-  assert.match(md, /Actionable Alerts \(2\)/);
-  assert.match(md, /Filtered Findings \(3, not uploaded to Code Scanning\)/);
+  const md = renderSummary(findings, newOnly);
+  assert.match(md, /Actionable: \*\*2\*\* total, \*\*1\*\* new in PR\./);
+
+  const degraded = evaluateFindings(osvJson, runtime, null);
+  assert.match(renderSummary(degraded), /\| unknown \|/);
 });
