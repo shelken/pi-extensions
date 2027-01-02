@@ -1,5 +1,11 @@
 # @shelken/pi-guard
 
+## 0.8.0
+
+### Minor Changes
+
+- [#163](https://github.com/shelken/pi-extensions/pull/163) [`d6ef9f0`](https://github.com/shelken/pi-extensions/commit/d6ef9f001a9aadbb5ca6984b7fa94acb8728abf8) Thanks [@shelken](https://github.com/shelken)! - 从 nix-config 回迁并重构 pi/omp 双宿主 guard：支持 `permissions.{yml,yaml}` 分层权限、硬禁危险 bash 命令与机密路径读写，改用 `yaml` 依赖解析权限文件。
+
 ## 0.7.1
 
 ### Patch Changes
