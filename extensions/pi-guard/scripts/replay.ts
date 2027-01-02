@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
@@ -35,22 +35,39 @@ function isStringValue(value: GuardToolValue): value is string {
   return typeof value === "string";
 }
 
-function findSessionFiles(dir: string): string[] {
-  try {
-    const output = execFileSync("rg", ["-l", "--no-messages", "! FORBIDDEN", dir, "--glob=*.jsonl"], {
-      encoding: "utf8",
+async function findSessionFiles(dir: string): Promise<string[]> {
+  if (!existsSync(dir)) return [];
+  return await new Promise<string[]>((resolve, reject) => {
+    const child = spawn("rg", ["-l", "--no-messages", "! FORBIDDEN", dir, "--glob=*.jsonl"], {
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    return output
-      .trim()
-      .split("\n")
-      .filter(Boolean);
-  } catch (e) {
-    if (e instanceof Error && "status" in e) return [];
-    throw e;
-  }
+    const chunks: string[] = [];
+    const stderrChunks: string[] = [];
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => chunks.push(chunk));
+    child.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      if (signal) {
+        reject(new Error(`rg terminated by signal ${signal}`));
+        return;
+      }
+      if (code === 1) {
+        resolve([]);
+        return;
+      }
+      if (code !== 0) {
+        const detail = stderrChunks.join("").trim();
+        reject(new Error(`rg exited with code ${code}${detail ? `: ${detail}` : ""}`));
+        return;
+      }
+      resolve(chunks.join("").trim().split("\n").filter(Boolean));
+    });
+  });
 }
 
-const files = findSessionFiles(sessionsDir);
+const files = await findSessionFiles(sessionsDir);
 
 const blocked: Blocked[] = [];
 for (const file of files) {
