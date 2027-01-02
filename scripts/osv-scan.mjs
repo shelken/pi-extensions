@@ -2,359 +2,194 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-const CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
+const KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
 
-export function stripJsoncTrailingCommas(text) {
-  let out = "";
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      continue;
-    }
-    if (ch === ",") {
-      let j = i + 1;
-      while (j < text.length && /\s/.test(text[j])) j++;
-      if (text[j] === "}" || text[j] === "]") continue;
-    }
-    out += ch;
-  }
-  return out;
+export function parseBunLock(text) {
+  return JSON.parse(
+    text.replace(/"(?:\\.|[^"\\])*"|(,)(\s*[}\]])/g, (m, comma, close) => (comma ? close : m)),
+  );
 }
 
-function splitPkgId(spec) {
-  const at = spec.lastIndexOf("@");
-  if (at <= 0) return { name: spec, version: "" };
-  return { name: spec.slice(0, at), version: spec.slice(at + 1) };
-}
-
-function resolveLockEntry(packages, parentKey, depName) {
+function resolveLockKey(packages, parentKey, dep) {
   const parts = parentKey ? parentKey.split("/") : [];
   for (let i = parts.length; i >= 0; i--) {
-    const candidate = i > 0 ? `${parts.slice(0, i).join("/")}/${depName}` : depName;
-    if (candidate in packages) return candidate;
+    const key = i > 0 ? `${parts.slice(0, i).join("/")}/${dep}` : dep;
+    if (key in packages) return key;
   }
   return null;
 }
 
 export function collectRuntimePackages(bunLockText) {
-  const lock = JSON.parse(stripJsoncTrailingCommas(bunLockText));
-  const workspaces = lock.workspaces ?? {};
-  const packages = lock.packages ?? {};
+  const { workspaces = {}, packages = {} } = parseBunLock(bunLockText);
   const queue = [];
-
-  for (const [wsPath, wsMeta] of Object.entries(workspaces)) {
+  for (const [wsPath, ws] of Object.entries(workspaces)) {
     if (wsPath === "") continue;
-    const deps = { ...wsMeta.dependencies, ...wsMeta.optionalDependencies };
-    for (const depName of Object.keys(deps)) {
-      const key = resolveLockEntry(packages, wsMeta.name ?? "", depName);
+    for (const dep of Object.keys({ ...ws.dependencies, ...ws.optionalDependencies })) {
+      const key = resolveLockKey(packages, ws.name ?? "", dep);
       if (key) queue.push(key);
     }
   }
 
-  const visitedKeys = new Set();
-  const runtimeIds = new Set();
-
+  const seen = new Set();
+  const runtime = new Set();
   while (queue.length > 0) {
     const key = queue.pop();
-    if (visitedKeys.has(key)) continue;
-    visitedKeys.add(key);
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     const entry = packages[key];
     if (!Array.isArray(entry) || !entry[0]) continue;
-    const { name, version } = splitPkgId(String(entry[0]));
-    if (name && version) runtimeIds.add(`${name}@${version}`);
+    runtime.add(String(entry[0]));
 
     const meta = entry[2];
     if (!meta) continue;
-    const nextDeps = { ...meta.dependencies, ...meta.optionalDependencies };
-    for (const depName of Object.keys(nextDeps)) {
-      const nextKey = resolveLockEntry(packages, key, depName);
-      if (nextKey && !visitedKeys.has(nextKey)) queue.push(nextKey);
+    for (const dep of Object.keys({ ...meta.dependencies, ...meta.optionalDependencies })) {
+      const next = resolveLockKey(packages, key, dep);
+      if (next && !seen.has(next)) queue.push(next);
     }
   }
-
-  return runtimeIds;
-}
-
-export function classifySeverity(maxSeverity, vulns) {
-  const score = Number.parseFloat(maxSeverity);
-  if (Number.isFinite(score)) {
-    if (score >= 9.0) return { level: "Critical", score };
-    if (score >= 7.0) return { level: "High", score };
-    if (score >= 4.0) return { level: "Medium", score };
-    if (score > 0) return { level: "Low", score };
-  }
-  const labels = vulns
-    .map((v) => String(v?.database_specific?.severity ?? "").toUpperCase())
-    .filter(Boolean);
-  for (const [raw, norm] of [
-    ["CRITICAL", "Critical"],
-    ["HIGH", "High"],
-    ["MODERATE", "Medium"],
-    ["MEDIUM", "Medium"],
-    ["LOW", "Low"],
-  ]) {
-    if (labels.includes(raw)) return { level: norm, score: null };
-  }
-  return { level: "Unknown", score: null };
-}
-
-function extractFixedVersions(vulns, pkgName) {
-  const fixed = new Set();
-  for (const v of vulns) {
-    for (const aff of v.affected ?? []) {
-      if (aff.package?.name && aff.package.name !== pkgName) continue;
-      for (const range of aff.ranges ?? []) {
-        for (const ev of range.events ?? []) {
-          if (ev.fixed) fixed.add(ev.fixed);
-        }
-      }
-    }
-  }
-  return [...fixed].sort();
+  return runtime;
 }
 
 export function evaluateFindings(osvJson, runtimeIds, kevSet = new Set()) {
   const findings = [];
   const seen = new Set();
 
-  for (const result of osvJson.results ?? []) {
-    for (const pkgEntry of result.packages ?? []) {
-      const name = pkgEntry.package?.name ?? "";
-      const version = pkgEntry.package?.version ?? "";
-      const pkgKey = `${name}@${version}`;
-      const scope = runtimeIds.has(pkgKey) ? "runtime" : "dev";
-      const vulnById = new Map((pkgEntry.vulnerabilities ?? []).map((v) => [v.id, v]));
+  for (const res of osvJson.results ?? []) {
+    for (const entry of res.packages ?? []) {
+      const pkg = entry.package?.name ?? "";
+      const version = entry.package?.version ?? "";
+      const pkgId = `${pkg}@${version}`;
+      const runtime = runtimeIds.has(pkgId);
+      const vulnMap = new Map((entry.vulnerabilities ?? []).map((v) => [v.id, v]));
 
-      for (const group of pkgEntry.groups ?? []) {
-        const ids = group.ids ?? [];
-        const aliases = [...new Set([...ids, ...(group.aliases ?? [])])];
-        const primaryId = aliases.find((id) => id.startsWith("CVE-")) ?? ids[0] ?? aliases[0] ?? "-";
-        const dedupKey = `${pkgKey}|${primaryId}`;
-        if (seen.has(dedupKey)) continue;
-        seen.add(dedupKey);
+      for (const g of entry.groups ?? []) {
+        const ids = g.ids ?? [];
+        const aliases = [...new Set([...ids, ...(g.aliases ?? [])])];
+        const id = aliases.find((x) => x.startsWith("CVE-")) ?? ids[0] ?? aliases[0] ?? "-";
+        if (seen.has(`${pkgId}|${id}`)) continue;
+        seen.add(`${pkgId}|${id}`);
 
-        const groupVulns = ids.map((id) => vulnById.get(id)).filter(Boolean);
-        const { level: severity, score } = classifySeverity(group.max_severity, groupVulns);
-        const fixed = extractFixedVersions(groupVulns, name);
-        const hasFix = fixed.length > 0;
-        const kev = aliases.some((id) => kevSet.has(id));
-
-        const reasons = [];
-        if (scope !== "runtime") reasons.push("dev-only");
-        if (!kev) {
-          if (severity !== "Critical") reasons.push(`non-critical (${severity})`);
-          if (!hasFix) reasons.push("no-fix");
-        }
-        const actionable = scope === "runtime" && (kev || (severity === "Critical" && hasFix));
+        const vulns = ids.map((x) => vulnMap.get(x)).filter(Boolean);
+        const score = Number.parseFloat(g.max_severity);
+        const critical =
+          Number.isFinite(score) && score > 0
+            ? score >= 9
+            : vulns.some((v) => String(v.database_specific?.severity ?? "").toUpperCase() === "CRITICAL");
+        const fixed = [...new Set(
+          vulns.flatMap((v) =>
+            (v.affected ?? [])
+              .filter((a) => !a.package?.name || a.package.name === pkg)
+              .flatMap((a) => (a.ranges ?? []).flatMap((r) => (r.events ?? []).map((e) => e.fixed).filter(Boolean))),
+          ),
+        )].sort();
+        const kev = kevSet === null ? null : aliases.some((x) => kevSet.has(x));
+        const actionable = runtime && (kev === true || (critical && fixed.length > 0));
+        const reason = actionable
+          ? ""
+          : [
+              !runtime && "dev-only",
+              kev !== true && !critical && `non-critical (${g.max_severity || "?"})`,
+              kev !== true && fixed.length === 0 && "no-fix",
+            ]
+              .filter(Boolean)
+              .join(", ");
 
         findings.push({
-          id: primaryId,
-          aliases,
-          pkg: name,
-          version,
-          scope,
-          severity,
-          score,
-          fixed,
-          hasFix,
-          kev,
-          actionable,
-          filterReason: actionable ? "" : reasons.join(", "),
+          id, aliases, pkg, version,
+          scope: runtime ? "runtime" : "dev",
+          severity: g.max_severity || "-",
+          fixed, kev, actionable, reason,
         });
       }
     }
   }
-
-  const sevRank = { Critical: 0, High: 1, Medium: 2, Low: 3, Unknown: 4 };
-  findings.sort(
-    (a, b) =>
-      Number(b.actionable) - Number(a.actionable) ||
-      Number(b.kev) - Number(a.kev) ||
-      (sevRank[a.severity] ?? 4) - (sevRank[b.severity] ?? 4) ||
-      a.pkg.localeCompare(b.pkg) ||
-      a.id.localeCompare(b.id),
-  );
   return findings;
 }
 
-export function filterSarif(sarifDoc, actionableFindings) {
+export function filterSarif(sarifDoc, actionable) {
   const doc = structuredClone(sarifDoc);
-  const kept = actionableFindings.map((f) => ({
-    ids: new Set(f.aliases),
-    pkgTag: `${f.pkg}@${f.version}`,
-  }));
-
+  const kept = actionable.map((f) => ({ ids: new Set(f.aliases), tag: `${f.pkg}@${f.version}` }));
   for (const run of doc.runs ?? []) {
-    const driver = run.tool?.driver;
-    const ruleMap = new Map((driver?.rules ?? []).map((r) => [r.id, r]));
-
+    const ruleMap = new Map((run.tool?.driver?.rules ?? []).map((r) => [r.id, r]));
     run.results = (run.results ?? []).filter((res) => {
-      const ruleId = String(res.ruleId ?? "");
-      const rule = ruleMap.get(ruleId);
-      const resultIds = [ruleId, ...(rule?.deprecatedIds ?? [])];
+      const ids = [res.ruleId, ...(ruleMap.get(res.ruleId)?.deprecatedIds ?? [])];
       const msg = String(res.message?.text ?? "");
-      return kept.some(
-        (k) => resultIds.some((id) => k.ids.has(id)) && (!msg || msg.includes(k.pkgTag)),
-      );
+      return kept.some((k) => ids.some((id) => k.ids.has(id)) && (!msg || msg.includes(k.tag)));
     });
-
-    const keptRuleIds = new Set(run.results.map((r) => r.ruleId));
-    if (driver?.rules) {
-      driver.rules = driver.rules.filter((r) => keptRuleIds.has(r.id));
-    }
+    const used = new Set(run.results.map((r) => r.ruleId));
+    if (run.tool?.driver?.rules) run.tool.driver.rules = run.tool.driver.rules.filter((r) => used.has(r.id));
   }
   return doc;
 }
 
-export function diffActionable(headFindings, baseFindings) {
-  const baseKeys = new Set(
-    baseFindings.filter((f) => f.actionable).map((f) => `${f.pkg}@${f.version}|${f.id}`),
-  );
-  return headFindings.filter((f) => f.actionable && !baseKeys.has(`${f.pkg}@${f.version}|${f.id}`));
+export function diffActionable(head, base) {
+  const baseKeys = new Set(base.filter((f) => f.actionable).map((f) => `${f.pkg}@${f.version}|${f.id}`));
+  return head.filter((f) => f.actionable && !baseKeys.has(`${f.pkg}@${f.version}|${f.id}`));
 }
 
-export function renderSummary(title, findings, { newActionable = null, kevLoaded = true } = {}) {
-  const actionable = findings.filter((f) => f.actionable);
-  const filtered = findings.filter((f) => !f.actionable);
-  const lines = [`## ${title}`, ""];
-
-  if (!kevLoaded) {
-    lines.push("> Note: CISA KEV feed was unavailable; evaluated with OSV severity/fix data only.", "");
-  }
-
-  lines.push(
-    `Policy: only **runtime** dependencies with **CISA KEV** or **fixable Critical** (CVSS >= 9.0) trigger Code Scanning alerts and PR failures.`,
+export function renderSummary(findings, newActionable = null) {
+  const count = findings.filter((f) => f.actionable).length;
+  const header = [
+    "## OSV Dependency Scan",
     "",
-  );
-
-  if (newActionable !== null) {
-    lines.push(
-      newActionable.length > 0
-        ? `PR introduces **${newActionable.length}** new actionable finding(s).`
-        : "No new actionable findings introduced by this PR.",
-      "",
-    );
-  }
-
-  if (actionable.length > 0) {
-    lines.push(
-      `### Actionable Alerts (${actionable.length})`,
-      "",
-      "| Package | Version | Fixed | Severity | KEV | ID |",
-      "| --- | --- | --- | --- | --- | --- |",
-      ...actionable.map(
-        (f) =>
-          `| \`${f.pkg}\` | \`${f.version}\` | \`${f.fixed.join(", ") || "-"}\` | **${f.severity}**${f.score !== null ? ` (${f.score})` : ""} | ${f.kev ? "YES" : "no"} | \`${f.id}\` |`,
-      ),
-      "",
-    );
-  } else {
-    lines.push("No actionable vulnerabilities found.", "");
-  }
-
-  if (filtered.length > 0) {
-    lines.push(
-      `### Filtered Findings (${filtered.length}, not uploaded to Code Scanning)`,
-      "",
-      "| Scope | Package | Version | Fixed | Severity | ID | Reason |",
-      "| --- | --- | --- | --- | --- | --- | --- |",
-      ...filtered.map(
-        (f) =>
-          `| \`${f.scope}\` | \`${f.pkg}\` | \`${f.version}\` | \`${f.fixed.join(", ") || "-"}\` | ${f.severity}${f.score !== null ? ` (${f.score})` : ""} | \`${f.id}\` | ${f.filterReason} |`,
-      ),
-      "",
-    );
-  }
-
-  return `${lines.join("\n")}\n`;
-}
-
-async function fetchKevSet() {
-  try {
-    const res = await fetch(CISA_KEV_URL, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const ids = new Set(
-      (data.vulnerabilities ?? []).map((v) => v?.cveID).filter(Boolean),
-    );
-    return { kevSet: ids, kevLoaded: true };
-  } catch (err) {
-    process.stderr.write(`::warning::Failed to fetch CISA KEV catalog: ${err.message}\n`);
-    return { kevSet: new Set(), kevLoaded: false };
-  }
-}
-
-async function main() {
-  const { values } = parseArgs({
-    options: {
-      lockfile: { type: "string", default: "bun.lock" },
-      json: { type: "string" },
-      sarif: { type: "string" },
-      "sarif-out": { type: "string" },
-      "base-lockfile": { type: "string" },
-      "base-json": { type: "string" },
-      title: { type: "string", default: "OSV Dependency Scan" },
-      "fail-on-actionable": { type: "boolean", default: false },
-      "no-kev": { type: "boolean", default: false },
-    },
-  });
-
-  if (!values.json) {
-    throw new Error("--json is required");
-  }
-
-  const { kevSet, kevLoaded } = values["no-kev"]
-    ? { kevSet: new Set(), kevLoaded: true }
-    : await fetchKevSet();
-
-  const runtimeIds = collectRuntimePackages(readFileSync(values.lockfile, "utf8"));
-  const osvJson = JSON.parse(readFileSync(values.json, "utf8"));
-  const findings = evaluateFindings(osvJson, runtimeIds, kevSet);
-  const actionable = findings.filter((f) => f.actionable);
-
-  if (values.sarif && values["sarif-out"]) {
-    const rawSarif = JSON.parse(readFileSync(values.sarif, "utf8"));
-    const filteredSarif = filterSarif(rawSarif, actionable);
-    writeFileSync(values["sarif-out"], `${JSON.stringify(filteredSarif, null, 2)}\n`);
-  }
-
-  let newActionable = null;
-  if (values["base-json"] && values["base-lockfile"]) {
-    const baseRuntime = collectRuntimePackages(readFileSync(values["base-lockfile"], "utf8"));
-    const baseFindings = evaluateFindings(
-      JSON.parse(readFileSync(values["base-json"], "utf8")),
-      baseRuntime,
-      kevSet,
-    );
-    newActionable = diffActionable(findings, baseFindings);
-  }
-
-  const summary = renderSummary(values.title, findings, { newActionable, kevLoaded });
-  process.stdout.write(summary);
-
-  const blocking = newActionable ?? actionable;
-  if (values["fail-on-actionable"] && blocking.length > 0) {
-    process.stderr.write(`Found ${blocking.length} actionable vulnerability(ies).\n`);
-    process.exitCode = 1;
-  }
+    "Policy: only **runtime** dependencies with **CISA KEV** or **fixable Critical** (CVSS >= 9.0) alert/fail.",
+    "",
+    newActionable !== null
+      ? `Actionable: **${count}** total, **${newActionable.length}** new in PR.`
+      : `Actionable: **${count}**.`,
+  ];
+  if (findings.length === 0) return `${header.join("\n")}\n`;
+  return `${[
+    ...header,
+    "",
+    "| Status | Scope | Package | Fixed | CVSS | KEV | ID |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    ...findings.map(
+      (f) =>
+        `| ${f.actionable ? "**ALERT**" : `filtered (${f.reason})`} | \`${f.scope}\` | \`${f.pkg}@${f.version}\` | \`${f.fixed.join(", ") || "-"}\` | ${f.severity} | ${f.kev === null ? "unknown" : f.kev ? "YES" : "no"} | \`${f.id}\` |`,
+    ),
+  ].join("\n")}\n`;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  await main();
+  const { values } = parseArgs({
+    options: {
+      json: { type: "string" },
+      sarif: { type: "string" },
+      "sarif-out": { type: "string" },
+      "base-json": { type: "string" },
+      "base-lock": { type: "string" },
+      fail: { type: "boolean", default: false },
+    },
+  });
+  if (!values.json) throw new Error("--json is required");
+
+  const kevSet = await fetch(KEV_URL, { signal: AbortSignal.timeout(15_000) })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((d) => new Set((d.vulnerabilities ?? []).map((v) => v?.cveID).filter(Boolean)))
+    .catch((e) => (process.stderr.write(`::warning::CISA KEV fetch failed: ${e.message}\n`), null));
+
+  const runtime = collectRuntimePackages(readFileSync("bun.lock", "utf8"));
+  const findings = evaluateFindings(JSON.parse(readFileSync(values.json, "utf8")), runtime, kevSet);
+  const actionable = findings.filter((f) => f.actionable);
+
+  if (values.sarif && values["sarif-out"]) {
+    writeFileSync(values["sarif-out"], `${JSON.stringify(filterSarif(JSON.parse(readFileSync(values.sarif, "utf8")), actionable), null, 2)}\n`);
+  }
+
+  const newActionable =
+    values["base-json"] && values["base-lock"]
+      ? diffActionable(
+          findings,
+          evaluateFindings(
+            JSON.parse(readFileSync(values["base-json"], "utf8")),
+            collectRuntimePackages(readFileSync(values["base-lock"], "utf8")),
+            kevSet,
+          ),
+        )
+      : null;
+
+  process.stdout.write(renderSummary(findings, newActionable));
+  if (values.fail && (newActionable ?? actionable).length > 0) process.exitCode = 1;
 }

@@ -81,21 +81,17 @@ jobs:
           }
 
           run_osv bun.lock json "$RUNNER_TEMP/osv/head.json"
-          run_osv bun.lock sarif "$RUNNER_TEMP/osv/head.sarif"
 
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
             run_osv .osv-base/bun.lock json "$RUNNER_TEMP/osv/base.json"
             node scripts/osv-scan.mjs \
-              --title "OSV Dependency Scan (PR)" \
-              --lockfile bun.lock \
               --json "$RUNNER_TEMP/osv/head.json" \
-              --base-lockfile .osv-base/bun.lock \
               --base-json "$RUNNER_TEMP/osv/base.json" \
-              --fail-on-actionable | tee -a "$GITHUB_STEP_SUMMARY"
+              --base-lock .osv-base/bun.lock \
+              --fail | tee -a "$GITHUB_STEP_SUMMARY"
           else
+            run_osv bun.lock sarif "$RUNNER_TEMP/osv/head.sarif"
             node scripts/osv-scan.mjs \
-              --title "OSV Dependency Scan" \
-              --lockfile bun.lock \
               --json "$RUNNER_TEMP/osv/head.json" \
               --sarif "$RUNNER_TEMP/osv/head.sarif" \
               --sarif-out "$RUNNER_TEMP/osv/filtered.sarif" | tee -a "$GITHUB_STEP_SUMMARY"
